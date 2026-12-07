@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { createEmbeddedData, formatBytes } from './embeddedData'
+import { editSource, patchPreviewText, patchSourceText } from './sourceText'
 
 const SAMPLE_HTML = `<!doctype html>
 <html lang="ko">
@@ -80,6 +82,7 @@ function Icon({ name }) {
 function App() {
   const [source, setSource] = useState(SAMPLE_HTML)
   const [previewHtml, setPreviewHtml] = useState(SAMPLE_HTML)
+  const [folding, setFolding] = useState(true)
   const [fileName, setFileName] = useState('새 문서.html')
   const [status, setStatus] = useState('편집 준비됨')
   const [copied, setCopied] = useState(false)
@@ -96,6 +99,58 @@ function App() {
   const statusTimerRef = useRef(null)
   const workspaceRef = useRef(null)
   const savedSelectionRef = useRef(null)
+  const assetsRef = useRef(null)
+  if (!assetsRef.current) assetsRef.current = createEmbeddedData()
+  const sourceRef = useRef(SAMPLE_HTML)
+  const previewSourceRef = useRef(SAMPLE_HTML)
+  const foldingRef = useRef(true)
+  const previewTimerRef = useRef(null)
+  const frameReadyRef = useRef(false)
+  const observerRef = useRef(null)
+  const observedChangesRef = useRef([])
+  const fileRequestRef = useRef(0)
+  const bomRef = useRef(false)
+
+  const updateSource = (html) => {
+    sourceRef.current = html
+    setSource(html)
+  }
+
+  const takePreviewChanges = () => {
+    const changes = observedChangesRef.current.concat(observerRef.current?.takeRecords() ?? [])
+    observedChangesRef.current = []
+    return changes
+  }
+
+  const refreshPreview = (html, force = false) => {
+    window.clearTimeout(previewTimerRef.current)
+    const frame = iframeRef.current
+    const previous = previewSourceRef.current
+    const patched = !force && foldingRef.current && frameReadyRef.current &&
+      patchPreviewText(previous, html, frame?.contentDocument)
+    previewSourceRef.current = html
+    if (patched) {
+      takePreviewChanges()
+      return
+    }
+    const rendered = foldingRef.current ? assetsRef.current.preview(html) : html
+    if (frame?.getAttribute('srcdoc') === rendered) {
+      if (force || (frameReadyRef.current && previous !== html)) {
+        frameReadyRef.current = false
+        frame.srcdoc = rendered
+      }
+      return
+    }
+    frameReadyRef.current = false
+    setPreviewHtml(rendered)
+  }
+
+  const editCode = (html) => {
+    updateSource(html)
+    if (!foldingRef.current) return
+    window.clearTimeout(previewTimerRef.current)
+    previewTimerRef.current = window.setTimeout(() => refreshPreview(sourceRef.current), 400)
+  }
 
   const announce = (message) => {
     setStatus(message)
@@ -105,16 +160,29 @@ function App() {
 
   const serializePreview = () => {
     const documentNode = iframeRef.current?.contentDocument
-    if (!documentNode?.documentElement) return source
+    if (!documentNode?.documentElement) return sourceRef.current
     const documentClone = documentNode.documentElement.cloneNode(true)
     documentClone.querySelector(`#${PREVIEW_FALLBACK_STYLE_ID}`)?.remove()
     restoreInteractiveContent(documentClone)
     const doctype = documentNode.doctype ? '<!doctype html>\n' : ''
-    return `${doctype}${documentClone.outerHTML}`
+    return assetsRef.current.fromPreview(`${doctype}${documentClone.outerHTML}`)
   }
 
   const syncFromPreview = () => {
-    setSource(serializePreview())
+    if (!frameReadyRef.current) return
+    const documentNode = iframeRef.current?.contentDocument
+    const mutations = takePreviewChanges()
+    if (!documentNode || mutations.length === 0) return
+    const previous = previewSourceRef.current
+    if (sourceRef.current !== previous) return
+
+    const patched = mutations.length === 1 && mutations[0].type === 'characterData'
+      ? patchSourceText(previous, mutations[0], documentNode)
+      : null
+    const html = patched ?? serializePreview()
+    const next = foldingRef.current && patched === null ? assetsRef.current.fold(html) : html
+    previewSourceRef.current = next
+    updateSource(next)
     setStatus('화면에서 수정됨')
   }
 
@@ -130,17 +198,33 @@ function App() {
     }
     documentNode.designMode = 'on'
     prepareInteractiveContent(documentNode)
+    observerRef.current?.disconnect()
+    observedChangesRef.current = []
+    observerRef.current = new MutationObserver((records) => {
+      observedChangesRef.current.push(...records)
+    })
+    observerRef.current.observe(documentNode, {
+      subtree: true, childList: true, attributes: true, characterData: true, characterDataOldValue: true,
+    })
+    frameReadyRef.current = true
     const rememberSelection = () => {
       const selection = documentNode.getSelection()
       if (selection?.rangeCount) savedSelectionRef.current = selection.getRangeAt(0).cloneRange()
     }
+    documentNode.addEventListener('beforeinput', takePreviewChanges)
     documentNode.addEventListener('input', syncFromPreview)
-    documentNode.addEventListener('blur', syncFromPreview, true)
+    documentNode.addEventListener('dragover', allowHtmlDrop)
+    documentNode.addEventListener('drop', handleDrop)
     documentNode.addEventListener('selectionchange', rememberSelection)
     setStatus('화면을 클릭해 직접 수정하세요')
   }
 
-  useEffect(() => () => window.clearTimeout(statusTimerRef.current), [])
+  useEffect(() => () => {
+    window.clearTimeout(statusTimerRef.current)
+    window.clearTimeout(previewTimerRef.current)
+    observerRef.current?.disconnect()
+    assetsRef.current.dispose()
+  }, [])
 
   useEffect(() => {
     window.localStorage.setItem('html-previewer-source-width', String(sourceWidth))
@@ -170,8 +254,7 @@ function App() {
         if (!input || typeof input.html !== 'string' || !input.html.trim()) {
           throw new Error('비어 있지 않은 HTML 문자열이 필요합니다.')
         }
-        setSource(input.html)
-        setPreviewHtml(input.html)
+        stageHtml(input.html)
         setFileName(typeof input.fileName === 'string' && input.fileName.trim() ? input.fileName : '가져온 문서.html')
         setMobilePanel('preview')
         setStatus('HTML을 불러왔습니다')
@@ -183,7 +266,7 @@ function App() {
   }, [])
 
   const applySource = () => {
-    setPreviewHtml(source)
+    refreshPreview(sourceRef.current)
     setMobilePanel('preview')
     announce('HTML을 화면에 적용했습니다')
   }
@@ -197,6 +280,7 @@ function App() {
       selection.removeAllRanges()
       selection.addRange(savedRange)
     }
+    takePreviewChanges()
     documentNode.execCommand(command, false, value)
     documentNode.body?.focus()
     syncFromPreview()
@@ -249,44 +333,136 @@ function App() {
   }
 
   const copyHtml = async () => {
-    const html = serializePreview()
-    setSource(html)
+    const html = prepareExport()
+    if (html === null) return
     try {
-      await navigator.clipboard.writeText(html)
+      try {
+        await navigator.clipboard.writeText(html)
+      } catch {
+        const active = document.activeElement
+        const buffer = document.createElement('textarea')
+        buffer.className = 'visually-hidden'
+        buffer.value = html
+        document.body.append(buffer)
+        try {
+          buffer.select()
+          if (!document.execCommand('copy')) throw new Error('Clipboard unavailable')
+        } finally {
+          buffer.remove()
+          active?.focus()
+        }
+      }
       setCopied(true)
       announce('수정된 HTML을 복사했습니다')
       window.setTimeout(() => setCopied(false), 1800)
     } catch {
-      setMobilePanel('source')
-      announce('코드를 선택해 직접 복사해 주세요')
+      announce('클립보드를 사용할 수 없습니다. 파일로 저장해 주세요.')
+    }
+  }
+
+  const stageHtml = (html, { bom = false } = {}) => {
+    fileRequestRef.current += 1
+    bomRef.current = bom
+    assetsRef.current.dispose()
+    assetsRef.current = createEmbeddedData()
+    const next = foldingRef.current ? assetsRef.current.fold(html, { baseline: true }) : html
+    updateSource(next)
+    refreshPreview(next, true)
+  }
+
+  const openFile = async (file) => {
+    const request = ++fileRequestRef.current
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (request !== fileRequestRef.current) return
+      const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+      stageHtml(new TextDecoder().decode(bytes), { bom })
+      setFileName(file.name)
+      setMobilePanel('preview')
+      announce(`${file.name} 열기 완료`)
+    } catch {
+      announce('파일을 열 수 없습니다.')
     }
   }
 
   const loadFile = (event) => {
     const file = event.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const html = String(reader.result)
-      setSource(html)
-      setPreviewHtml(html)
-      setFileName(file.name)
-      setMobilePanel('preview')
-      announce(`${file.name}을 열었습니다`)
-    }
-    reader.readAsText(file)
+    if (file) void openFile(file)
     event.target.value = ''
   }
 
+  const allowHtmlDrop = (event) => {
+    if (['Files', 'text/plain', 'text/html'].some((type) => event.dataTransfer?.types.includes(type))) {
+      event.preventDefault()
+    }
+  }
+
+  const handleDrop = (event) => {
+    const transfer = event.dataTransfer
+    const file = transfer?.files[0]
+    const html = transfer?.getData('text/plain') || transfer?.getData('text/html')
+    if (!file && !html) return
+    event.preventDefault()
+    if (file) {
+      if (/\.html?$/i.test(file.name) || file.type === 'text/html') void openFile(file)
+      else announce('HTML 파일을 놓아 주세요.')
+      return
+    }
+    stageHtml(html)
+    setFileName('붙여넣은 문서.html')
+    setMobilePanel('preview')
+  }
+
+  const pasteCode = (event) => {
+    if (!foldingRef.current) return
+    const html = event.clipboardData.getData('text/plain')
+    if (!html) return
+    const editor = event.currentTarget
+    const start = editor.selectionStart
+    const end = editor.selectionEnd
+    const replaceAll = start === 0 && end === editor.value.length
+    const folded = assetsRef.current.fold(html, { baseline: replaceAll })
+    if (folded === html) return
+    event.preventDefault()
+    const displayed = folded.replace(/\r\n?/g, '\n')
+    const edited = editor.value.slice(0, start) + displayed + editor.value.slice(end)
+    editCode(replaceAll ? folded : editSource(sourceRef.current, edited))
+    window.requestAnimationFrame(() => editor.setSelectionRange(start + displayed.length, start + displayed.length))
+  }
+
+  const toggleFolding = (event) => {
+    const enabled = event.target.checked
+    const html = sourceRef.current
+    const next = enabled ? assetsRef.current.fold(html, { baseline: true }) : assetsRef.current.restore(html).html
+    foldingRef.current = enabled
+    setFolding(enabled)
+    updateSource(next)
+    refreshPreview(next, true)
+  }
+
+  const prepareExport = () => {
+    const result = assetsRef.current.restore(sourceRef.current)
+    const warnings = []
+    if (result.missing.size) {
+      warnings.push(`원본 데이터가 없는 토큰 ${[...result.missing].join(', ')}이(가) 남아 있습니다.`)
+    }
+    if (result.actualCount !== result.expectedCount) {
+      warnings.push(`data URI 개수를 확인해 주세요. 처음 ${result.initialCount}개, 현재 예상 ${result.expectedCount}개, 복원 결과 ${result.actualCount}개입니다.`)
+    }
+    if (warnings.length && !window.confirm(`${warnings.join('\n')}\n\n현재 내용으로 계속하시겠습니까?`)) return null
+    return result.html
+  }
+
   const downloadHtml = () => {
-    const html = serializePreview()
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+    const html = prepareExport()
+    if (html === null) return
+    const blob = new Blob([bomRef.current ? '\uFEFF' : '', html], { type: 'text/html;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
     link.download = fileName || 'edited.html'
     link.click()
-    URL.revokeObjectURL(url)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     announce('HTML 파일을 저장했습니다')
   }
 
@@ -329,8 +505,10 @@ function App() {
     }
   }
 
+  const foldSummary = folding ? assetsRef.current.summary(source) : null
+
   return (
-    <div className="app-shell">
+    <div className="app-shell" onDragOver={allowHtmlDrop} onDrop={handleDrop}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark"><Icon name="code" /></span>
@@ -355,6 +533,29 @@ function App() {
           </button>
         </div>
       </header>
+      <div className="data-fold-bar">
+        <label>
+          <input type="checkbox" checked={folding} onChange={toggleFolding} />
+          base64 자동 접기
+        </label>
+        <span role="status">
+          {foldSummary && (foldSummary.foldedCount
+            ? `data URI ${foldSummary.foldedCount}개 접힘 (${formatBytes(foldSummary.originalBytes)} → ${formatBytes(foldSummary.foldedBytes)})`
+            : '접힌 data URI 없음')}
+          {!folding && '자동 접기 꺼짐'}
+          {foldSummary?.missing > 0 && ` · 원본 없는 토큰 ${foldSummary.missing}개`}
+        </span>
+        {foldSummary?.items.length > 0 && (
+          <details className="data-fold-details">
+            <summary>토큰 크기</summary>
+            <ul>
+              {foldSummary.items.map(({ id, size }) => (
+                <li key={id}><code title={formatBytes(size)}>{id}</code><span>{formatBytes(size)}</span></li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
 
       <main
         ref={workspaceRef}
@@ -381,11 +582,14 @@ function App() {
           <textarea
             id="html-source"
             value={source}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => editCode(editSource(sourceRef.current, event.target.value))}
+            onPaste={pasteCode}
             spellCheck="false"
             aria-describedby="source-help"
           />
-          <p id="source-help" className="panel-help">HTML을 붙여넣은 뒤 화면에 적용하세요. 화면에서 고친 내용도 이곳에 반영됩니다.</p>
+          <p id="source-help" className="panel-help">
+            {folding ? 'HTML을 붙여넣거나 파일을 끌어 놓으세요. 코드 수정은 미리보기에 자동 적용됩니다.' : '코드를 수정한 뒤 화면에 적용하세요.'}
+          </p>
         </section>
 
         <div

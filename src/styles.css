@@ -38,6 +38,13 @@ button { cursor: pointer; }
 .brand > div > span { display: block; margin-top: 2px; color: #9eacc4; font-size: .78rem; }
 
 .header-actions { display: flex; gap: 10px; }
+.data-fold-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 20px; color: #475569; background: #fff; border-bottom: 1px solid #dbe3ee; font-size: .8rem; }
+.data-fold-bar label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
+.data-fold-bar input { accent-color: #2563eb; }
+.data-fold-details { position: relative; }
+.data-fold-details summary { cursor: pointer; color: #1d4ed8; }
+.data-fold-details ul { position: absolute; z-index: 4; top: 100%; left: 0; width: 180px; max-height: min(45vh, 310px); margin: 6px 0 0; padding: 6px 12px; overflow: auto; list-style: none; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 6px 20px rgba(15, 23, 42, .14); }
+.data-fold-details li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 15px; color: #25324a; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: 700; font-size: .88rem; transition: border-color .16s, background .16s, transform .16s; }
 .button:hover { border-color: #94a3b8; background: #f8fafc; }
 .button:active { transform: translateY(1px); }
@@ -129,6 +136,7 @@ button { cursor: pointer; }
   .brand-mark { width: 34px; height: 34px; }
   .button.primary { font-size: .82rem; }
   .status { display: none; }
+  .data-fold-details { flex-basis: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
