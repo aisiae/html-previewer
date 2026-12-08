@@ -26,6 +26,7 @@ const SAMPLE_HTML = `<!doctype html>
 </html>`
 
 const PREVIEW_FALLBACK_STYLE_ID = 'html-previewer-scriptless-fallback'
+const HIDDEN_SECTION_SELECTOR = ':is(section, article)[hidden]:not([hidden="until-found"])'
 const PREVIEW_EDITABLE_ATTR = 'data-html-previewer-editable'
 const PREVIEW_ORIGINAL_CONTENTEDITABLE_ATTR = 'data-html-previewer-original-contenteditable'
 const PREVIEW_HAD_CONTENTEDITABLE_ATTR = 'data-html-previewer-had-contenteditable'
@@ -36,6 +37,12 @@ const PREVIEW_FALLBACK_CSS = `
     animation: none !important;
   }
 `
+
+const updatePreviewFallback = (style, showHiddenSections) => {
+  style.textContent = PREVIEW_FALLBACK_CSS + (showHiddenSections
+    ? `html body ${HIDDEN_SECTION_SELECTOR} { display: block !important; }`
+    : '')
+}
 
 const markPreviewEditable = (element, isEditable) => {
   if (!element || element.hasAttribute(PREVIEW_EDITABLE_ATTR)) return
@@ -83,6 +90,8 @@ function App() {
   const [source, setSource] = useState(SAMPLE_HTML)
   const [previewHtml, setPreviewHtml] = useState(SAMPLE_HTML)
   const [folding, setFolding] = useState(true)
+  const [hasHiddenSections, setHasHiddenSections] = useState(false)
+  const [showHiddenSections, setShowHiddenSections] = useState(false)
   const [fileName, setFileName] = useState('새 문서.html')
   const [status, setStatus] = useState('편집 준비됨')
   const [copied, setCopied] = useState(false)
@@ -190,10 +199,11 @@ function App() {
     savedSelectionRef.current = null
     const documentNode = iframeRef.current?.contentDocument
     if (!documentNode) return
+    setHasHiddenSections(Boolean(documentNode.body?.querySelector(HIDDEN_SECTION_SELECTOR)))
     if (!documentNode.getElementById(PREVIEW_FALLBACK_STYLE_ID)) {
       const fallbackStyle = documentNode.createElement('style')
       fallbackStyle.id = PREVIEW_FALLBACK_STYLE_ID
-      fallbackStyle.textContent = PREVIEW_FALLBACK_CSS
+      updatePreviewFallback(fallbackStyle, showHiddenSections)
       documentNode.head?.append(fallbackStyle)
     }
     documentNode.designMode = 'on'
@@ -217,6 +227,16 @@ function App() {
     documentNode.addEventListener('drop', handleDrop)
     documentNode.addEventListener('selectionchange', rememberSelection)
     setStatus('화면을 클릭해 직접 수정하세요')
+  }
+
+  const toggleHiddenSections = (event) => {
+    const enabled = event.target.checked
+    const documentNode = iframeRef.current?.contentDocument
+    const fallbackStyle = documentNode?.getElementById(PREVIEW_FALLBACK_STYLE_ID)
+    if (!fallbackStyle) return
+    setShowHiddenSections(enabled)
+    updatePreviewFallback(fallbackStyle, enabled)
+    if (enabled) documentNode.body?.querySelector(HIDDEN_SECTION_SELECTOR)?.scrollIntoView({ block: 'start' })
   }
 
   useEffect(() => () => {
@@ -362,6 +382,7 @@ function App() {
 
   const stageHtml = (html, { bom = false } = {}) => {
     fileRequestRef.current += 1
+    setShowHiddenSections(false)
     bomRef.current = bom
     assetsRef.current.dispose()
     assetsRef.current = createEmbeddedData()
@@ -651,6 +672,12 @@ function App() {
             <button title="왼쪽 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyLeft') }}>≡</button>
             <button title="가운데 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyCenter') }}>≣</button>
             <button title="글머리 목록" onMouseDown={(event) => { event.preventDefault(); runCommand('insertUnorderedList') }}>•≡</button>
+            {hasHiddenSections && (
+              <label className="preview-hidden-toggle">
+                <input type="checkbox" checked={showHiddenSections} onChange={toggleHiddenSections} />
+                숨겨진 본문 표시
+              </label>
+            )}
             <span className="toolbar-note">아래 화면의 글자를 클릭해서 수정하세요</span>
           </div>
 
