@@ -68,7 +68,7 @@ export function prepareColorEdit(selection, kind, color) {
     const boundary = atStart ? selection.startContainer : selection.endContainer
     const first = boundary.nodeType === 1 ? boundary : boundary.parentElement
     for (let element = first; element && element !== documentNode.body; element = element.parentElement) {
-      if (color === null ? !hasColor(element, properties, clearFontColor) : !element.matches(INLINE_FORMATTING)) continue
+      if (!element.matches(INLINE_FORMATTING)) continue
       if (atStart) range.setStartBefore(element)
       else range.setEndAfter(element)
     }
