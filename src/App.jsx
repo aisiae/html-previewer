@@ -168,6 +168,7 @@ function App() {
   const previewSourceRef = useRef(SAMPLE_HTML)
   const foldingRef = useRef(true)
   const previewTimerRef = useRef(null)
+  const previewDragRef = useRef(false)
   const frameReadyRef = useRef(false)
   const observerRef = useRef(null)
   const observedChangesRef = useRef([])
@@ -254,6 +255,7 @@ function App() {
   const handleFrameLoad = () => {
     closePalette()
     savedSelectionRef.current = null
+    previewDragRef.current = false
     const documentNode = iframeRef.current?.contentDocument
     if (!documentNode) return
     setHasHiddenSections(Boolean(documentNode.body?.querySelector(HIDDEN_SECTION_SELECTOR)))
@@ -280,6 +282,8 @@ function App() {
     }
     documentNode.addEventListener('beforeinput', takePreviewChanges)
     documentNode.addEventListener('input', syncFromPreview)
+    documentNode.addEventListener('dragstart', () => { previewDragRef.current = true })
+    documentNode.addEventListener('dragend', () => { previewDragRef.current = false })
     documentNode.addEventListener('dragover', allowHtmlDrop)
     documentNode.addEventListener('drop', handleDrop)
     documentNode.addEventListener('selectionchange', () => {
@@ -537,6 +541,12 @@ function App() {
   }
 
   const handleDrop = (event) => {
+    // A selection dragged inside the preview is part of the current document.
+    if (previewDragRef.current) {
+      previewDragRef.current = false
+      event.preventDefault()
+      return
+    }
     const transfer = event.dataTransfer
     const file = transfer?.files[0]
     const html = transfer?.getData('text/plain') || transfer?.getData('text/html')
