@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createEmbeddedData, formatBytes } from './embeddedData'
 import { editSource, patchPreviewText, patchSourceText } from './sourceText'
+import { prepareColorRemoval } from './formatColors'
 
 const SAMPLE_HTML = `<!doctype html>
 <html lang="ko">
@@ -30,6 +31,7 @@ const HIDDEN_SECTION_SELECTOR = ':is(section, article)[hidden]:not([hidden="unti
 const PREVIEW_EDITABLE_ATTR = 'data-html-previewer-editable'
 const PREVIEW_ORIGINAL_CONTENTEDITABLE_ATTR = 'data-html-previewer-original-contenteditable'
 const PREVIEW_HAD_CONTENTEDITABLE_ATTR = 'data-html-previewer-had-contenteditable'
+const COLOR_SELECTION_ATTR = 'data-html-previewer-color-selection'
 const PREVIEW_FALLBACK_CSS = `
   .reveal {
     opacity: 1 !important;
@@ -86,6 +88,55 @@ function Icon({ name }) {
   return <span className="icon" dangerouslySetInnerHTML={{ __html: ICONS[name] }} />
 }
 
+const COLOR_PRESETS = [
+  { name: '빨강', text: '#991b1b', highlight: '#fee2e2' },
+  { name: '주황', text: '#9a3412', highlight: '#ffedd5' },
+  { name: '노랑', text: '#854d0e', highlight: '#fef3c7' },
+  { name: '초록', text: '#166534', highlight: '#dcfce7' },
+  { name: '파랑', text: '#1e40af', highlight: '#dbeafe' },
+  { name: '보라', text: '#6b21a8', highlight: '#f3e8ff' },
+  { name: '회색', text: '#334155', highlight: '#e2e8f0' },
+]
+
+const COLOR_LABELS = { text: '글자색', highlight: '글자 배경색' }
+
+function ColorPalette({ kind, left, focusOnOpen, onApply }) {
+  const initialColor = kind === 'text' ? COLOR_PRESETS[0].text : COLOR_PRESETS[2].highlight
+  const [customColor, setCustomColor] = useState(initialColor)
+  const paletteRef = useRef(null)
+
+  useEffect(() => {
+    if (focusOnOpen) paletteRef.current.querySelector('button')?.focus()
+  }, [focusOnOpen])
+
+  return (
+    <div ref={paletteRef} id="color-palette" className="color-palette" role="group" aria-label={COLOR_LABELS[kind]} style={{ left }}>
+      <strong>{COLOR_LABELS[kind]}</strong>
+      <div className="color-presets">
+        {COLOR_PRESETS.map((preset) => (
+          <button
+            key={preset.name}
+            type="button"
+            className="color-swatch"
+            style={{ backgroundColor: preset[kind] }}
+            aria-label={preset.name}
+            title={preset.name}
+            onClick={() => onApply(preset[kind])}
+          />
+        ))}
+      </div>
+      <button type="button" className="clear-color" onClick={() => onApply(null)}>색상 적용 없음</button>
+      <div className="custom-color">
+        <label>
+          <input type="color" value={customColor} onChange={(event) => setCustomColor(event.target.value)} />
+          RGB 직접 선택
+        </label>
+        <button type="button" onClick={() => onApply(customColor)}>적용</button>
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [source, setSource] = useState(SAMPLE_HTML)
   const [previewHtml, setPreviewHtml] = useState(SAMPLE_HTML)
@@ -95,6 +146,7 @@ function App() {
   const [fileName, setFileName] = useState('새 문서.html')
   const [status, setStatus] = useState('편집 준비됨')
   const [copied, setCopied] = useState(false)
+  const [palette, setPalette] = useState(null)
   const [mobilePanel, setMobilePanel] = useState('preview')
   const [sourceWidth, setSourceWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem('html-previewer-source-width'))
@@ -108,6 +160,8 @@ function App() {
   const statusTimerRef = useRef(null)
   const workspaceRef = useRef(null)
   const savedSelectionRef = useRef(null)
+  const paletteSelectionRef = useRef(null)
+  const formatControlsRef = useRef(null)
   const assetsRef = useRef(null)
   if (!assetsRef.current) assetsRef.current = createEmbeddedData()
   const sourceRef = useRef(SAMPLE_HTML)
@@ -133,6 +187,7 @@ function App() {
 
   const refreshPreview = (html, force = false) => {
     window.clearTimeout(previewTimerRef.current)
+    if (force || html !== previewSourceRef.current) closePalette()
     const frame = iframeRef.current
     const previous = previewSourceRef.current
     const patched = !force && foldingRef.current && frameReadyRef.current &&
@@ -172,6 +227,7 @@ function App() {
     if (!documentNode?.documentElement) return sourceRef.current
     const documentClone = documentNode.documentElement.cloneNode(true)
     documentClone.querySelector(`#${PREVIEW_FALLBACK_STYLE_ID}`)?.remove()
+    documentClone.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`).forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
     restoreInteractiveContent(documentClone)
     const doctype = documentNode.doctype ? '<!doctype html>\n' : ''
     return assetsRef.current.fromPreview(`${doctype}${documentClone.outerHTML}`)
@@ -196,6 +252,7 @@ function App() {
   }
 
   const handleFrameLoad = () => {
+    closePalette()
     savedSelectionRef.current = null
     const documentNode = iframeRef.current?.contentDocument
     if (!documentNode) return
@@ -219,13 +276,17 @@ function App() {
     frameReadyRef.current = true
     const rememberSelection = () => {
       const selection = documentNode.getSelection()
-      if (selection?.rangeCount) savedSelectionRef.current = selection.getRangeAt(0).cloneRange()
+      savedSelectionRef.current = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null
     }
     documentNode.addEventListener('beforeinput', takePreviewChanges)
     documentNode.addEventListener('input', syncFromPreview)
     documentNode.addEventListener('dragover', allowHtmlDrop)
     documentNode.addEventListener('drop', handleDrop)
-    documentNode.addEventListener('selectionchange', rememberSelection)
+    documentNode.addEventListener('selectionchange', () => {
+      if (documentNode.hasFocus()) rememberSelection()
+    })
+    documentNode.addEventListener('pointerdown', closePalette)
+    documentNode.addEventListener('pointerup', rememberSelection)
     setStatus('화면을 클릭해 직접 수정하세요')
   }
 
@@ -291,35 +352,92 @@ function App() {
     announce('HTML을 화면에 적용했습니다')
   }
 
-  const runCommand = (command, value = null) => {
+  const closePalette = () => {
+    paletteSelectionRef.current = null
+    setPalette(null)
+  }
+
+  useEffect(() => {
+    if (!palette) return undefined
+    const dismissOutside = (event) => {
+      if (!event.target.closest('#color-palette, [data-color-trigger]')) closePalette()
+    }
+    const dismissWithEscape = (event) => {
+      if (event.key !== 'Escape') return
+      closePalette()
+      palette.trigger.focus()
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissWithEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissWithEscape)
+    }
+  }, [palette])
+
+  const openPalette = (kind, trigger, focusOnOpen) => {
+    if (palette?.kind === kind) {
+      closePalette()
+      return
+    }
+    const documentNode = iframeRef.current?.contentDocument
+    const selection = documentNode?.getSelection()
+    // Read the live selection first, including a caret from a new click.
+    const range = paletteSelectionRef.current ?? (documentNode?.hasFocus()
+      ? (selection?.rangeCount ? selection.getRangeAt(0) : null)
+      : savedSelectionRef.current)
+    if (!frameReadyRef.current || !range || range.collapsed) {
+      announce('미리보기에서 색상을 적용할 글자를 먼저 드래그해 주세요.')
+      return
+    }
+    paletteSelectionRef.current = range.cloneRange()
+    const controls = formatControlsRef.current.getBoundingClientRect()
+    const left = Math.max(8, Math.min(trigger.getBoundingClientRect().left - controls.left, controls.width - 276))
+    setPalette({ kind, left, trigger, focusOnOpen })
+  }
+
+  const runCommand = (command, value = null, range = savedSelectionRef.current) => {
     const documentNode = iframeRef.current?.contentDocument
     if (!documentNode) return
-    const savedRange = savedSelectionRef.current
-    if (savedRange?.startContainer?.ownerDocument === documentNode) {
+    iframeRef.current.contentWindow?.focus()
+    if (range?.startContainer.ownerDocument === documentNode &&
+      range.startContainer.isConnected && range.endContainer.isConnected) {
       const selection = documentNode.getSelection()
       selection.removeAllRanges()
-      selection.addRange(savedRange)
+      selection.addRange(range)
     }
     takePreviewChanges()
     documentNode.execCommand(command, false, value)
-    documentNode.body?.focus()
+    if (command === 'undo' || command === 'redo') {
+      documentNode.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`).forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
+    }
     syncFromPreview()
   }
 
-  const applyHighlightColor = (color) => {
+  const applyPaletteColor = (color) => {
     const documentNode = iframeRef.current?.contentDocument
-    if (!documentNode) return
-    const command = documentNode.queryCommandSupported?.('hiliteColor') ? 'hiliteColor' : 'backColor'
-    runCommand(command, color)
-  }
-
-  const applyTextColor = (color) => {
-    const documentNode = iframeRef.current?.contentDocument
-    const range = savedSelectionRef.current
-    if (!documentNode || !range || range.collapsed ||
+    const range = paletteSelectionRef.current
+    closePalette()
+    if (!frameReadyRef.current || !documentNode || !range || range.collapsed ||
       range.startContainer.ownerDocument !== documentNode ||
       !range.startContainer.isConnected || !range.endContainer.isConnected) return
 
+    if (color === null) {
+      const edit = prepareColorRemoval(range, palette.kind)
+      if (edit) runCommand('insertHTML', edit.html, edit.range)
+      else iframeRef.current.contentWindow?.focus()
+      return
+    }
+
+    if (palette.kind === 'highlight') {
+      const command = documentNode.queryCommandSupported?.('hiliteColor') ? 'hiliteColor' : 'backColor'
+      runCommand(command, color, range)
+      return
+    }
+    applyTextColor(documentNode, range, color)
+  }
+
+  const applyTextColor = (documentNode, range, color) => {
     // Color each selected text run directly: imported HTML can have its own
     // important colors on headings, links, and nested emphasis elements.
     const fragment = range.cloneContents()
@@ -328,7 +446,7 @@ function App() {
     while (walker.nextNode()) textNodes.push(walker.currentNode)
     textNodes.forEach((textNode) => {
       const span = documentNode.createElement('span')
-      span.setAttribute('data-html-previewer-color-selection', '')
+      span.setAttribute(COLOR_SELECTION_ATTR, '')
       span.style.setProperty('color', color, 'important')
       span.style.setProperty('-webkit-text-fill-color', color, 'important')
       textNode.replaceWith(span)
@@ -337,8 +455,8 @@ function App() {
     const container = documentNode.createElement('div')
     container.append(fragment)
     // Use an editing command so the toolbar's undo/redo keeps working.
-    runCommand('insertHTML', container.innerHTML)
-    const coloredSpans = documentNode.querySelectorAll('[data-html-previewer-color-selection]')
+    runCommand('insertHTML', container.innerHTML, range)
+    const coloredSpans = documentNode.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`)
     const selection = documentNode.getSelection()
     if (coloredSpans.length && selection) {
       const coloredRange = documentNode.createRange()
@@ -347,7 +465,7 @@ function App() {
       selection.removeAllRanges()
       selection.addRange(coloredRange)
     }
-    coloredSpans.forEach((span) => span.removeAttribute('data-html-previewer-color-selection'))
+    coloredSpans.forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
     if (selection?.rangeCount) savedSelectionRef.current = selection.getRangeAt(0).cloneRange()
     syncFromPreview()
   }
@@ -642,43 +760,51 @@ function App() {
             <div className="status" role="status"><span />{status}</div>
           </div>
 
-          <div className="format-toolbar" aria-label="텍스트 서식 도구">
-            <button title="실행 취소" onMouseDown={(event) => { event.preventDefault(); runCommand('undo') }}>↶</button>
-            <button title="다시 실행" onMouseDown={(event) => { event.preventDefault(); runCommand('redo') }}>↷</button>
-            <span className="separator" />
-            <button className="bold" title="굵게" onMouseDown={(event) => { event.preventDefault(); runCommand('bold') }}>B</button>
-            <button className="italic" title="기울임" onMouseDown={(event) => { event.preventDefault(); runCommand('italic') }}>I</button>
-            <button className="underline" title="밑줄" onMouseDown={(event) => { event.preventDefault(); runCommand('underline') }}>U</button>
-            <span className="separator" />
-            <label className="color-control" title="글자색">
-              <span className="color-control-icon text-color-icon" aria-hidden="true">A</span>
-              <input
-                type="color"
-                defaultValue="#ef4444"
-                aria-label="글자색 선택"
-                onChange={(event) => applyTextColor(event.target.value)}
+          <div className="format-controls" ref={formatControlsRef}>
+            <div className="format-toolbar" aria-label="텍스트 서식 도구">
+              <button title="실행 취소" onMouseDown={(event) => { event.preventDefault(); runCommand('undo') }}>↶</button>
+              <button title="다시 실행" onMouseDown={(event) => { event.preventDefault(); runCommand('redo') }}>↷</button>
+              <span className="separator" />
+              <button className="bold" title="굵게" onMouseDown={(event) => { event.preventDefault(); runCommand('bold') }}>B</button>
+              <button className="italic" title="기울임" onMouseDown={(event) => { event.preventDefault(); runCommand('italic') }}>I</button>
+              <button className="underline" title="밑줄" onMouseDown={(event) => { event.preventDefault(); runCommand('underline') }}>U</button>
+              <span className="separator" />
+              {Object.entries(COLOR_LABELS).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  aria-expanded={palette?.kind === kind}
+                  aria-controls={palette?.kind === kind ? 'color-palette' : undefined}
+                  data-color-trigger=""
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => openPalette(kind, event.currentTarget, event.detail === 0)}
+                >
+                  <span className={`color-control-icon ${kind === 'text' ? 'text-color-icon' : 'highlight-color-icon'}`} aria-hidden="true">A</span>
+                </button>
+              ))}
+              <span className="separator" />
+              <button title="왼쪽 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyLeft') }}>≡</button>
+              <button title="가운데 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyCenter') }}>≣</button>
+              <button title="글머리 목록" onMouseDown={(event) => { event.preventDefault(); runCommand('insertUnorderedList') }}>•≡</button>
+              {hasHiddenSections && (
+                <label className="preview-hidden-toggle">
+                  <input type="checkbox" checked={showHiddenSections} onChange={toggleHiddenSections} />
+                  숨겨진 본문 표시
+                </label>
+              )}
+              <span className="toolbar-note">아래 화면의 글자를 클릭해서 수정하세요</span>
+            </div>
+            {palette && (
+              <ColorPalette
+                key={palette.kind}
+                kind={palette.kind}
+                left={palette.left}
+                focusOnOpen={palette.focusOnOpen}
+                onApply={applyPaletteColor}
               />
-            </label>
-            <label className="color-control" title="텍스트 형광펜">
-              <span className="color-control-icon highlight-color-icon" aria-hidden="true">A</span>
-              <input
-                type="color"
-                defaultValue="#fde047"
-                aria-label="텍스트 형광펜 색상 선택"
-                onChange={(event) => applyHighlightColor(event.target.value)}
-              />
-            </label>
-            <span className="separator" />
-            <button title="왼쪽 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyLeft') }}>≡</button>
-            <button title="가운데 정렬" onMouseDown={(event) => { event.preventDefault(); runCommand('justifyCenter') }}>≣</button>
-            <button title="글머리 목록" onMouseDown={(event) => { event.preventDefault(); runCommand('insertUnorderedList') }}>•≡</button>
-            {hasHiddenSections && (
-              <label className="preview-hidden-toggle">
-                <input type="checkbox" checked={showHiddenSections} onChange={toggleHiddenSections} />
-                숨겨진 본문 표시
-              </label>
             )}
-            <span className="toolbar-note">아래 화면의 글자를 클릭해서 수정하세요</span>
           </div>
 
           <div className="canvas-wrap">

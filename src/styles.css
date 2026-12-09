@@ -84,19 +84,28 @@ button { cursor: pointer; }
 .panel-toggle.reopen:hover { background: #1d4ed8; }
 .status { display: flex; align-items: center; gap: 7px; color: #52617b; font-size: .78rem; white-space: nowrap; }
 .status span { width: 7px; height: 7px; background: #2563eb; border-radius: 999px; box-shadow: 0 0 0 4px #dbeafe; }
-.format-toolbar { min-height: 50px; flex: 0 0 auto; display: flex; align-items: center; gap: 4px; padding: 7px 14px; background: #f8fafc; border-bottom: 1px solid #dbe3ee; overflow-x: auto; }
+.format-controls { position: relative; flex: 0 0 auto; z-index: 1; }
+.format-toolbar { min-height: 50px; display: flex; align-items: center; gap: 4px; padding: 7px 14px; background: #f8fafc; border-bottom: 1px solid #dbe3ee; overflow-x: auto; }
 .format-toolbar button { width: 34px; height: 34px; flex: 0 0 auto; color: #334155; background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: 1rem; }
 .format-toolbar button:hover { background: #e2e8f0; border-color: #cbd5e1; }
 .format-toolbar .bold { font-weight: 900; }
 .format-toolbar .italic { font-style: italic; font-family: Georgia, serif; }
 .format-toolbar .underline { text-decoration: underline; }
-.color-control { position: relative; width: 34px; height: 34px; display: grid; place-items: center; flex: 0 0 auto; color: #334155; border: 1px solid transparent; border-radius: 6px; cursor: pointer; overflow: hidden; }
-.color-control:hover { background: #e2e8f0; border-color: #cbd5e1; }
-.color-control:focus-within { outline: 3px solid #93c5fd; outline-offset: 2px; }
-.color-control-icon { position: relative; z-index: 1; font-size: 1rem; font-weight: 800; line-height: 1; pointer-events: none; }
-.text-color-icon::after { content: ''; position: absolute; right: -2px; bottom: -6px; left: -2px; height: 3px; background: #ef4444; border-radius: 2px; }
-.highlight-color-icon { padding: 2px 4px; background: #fde047; border-radius: 2px; }
-.color-control input[type='color'] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.format-toolbar button[aria-expanded='true'] { background: #e2e8f0; border-color: #cbd5e1; }
+.color-control-icon { position: relative; font-size: 1rem; font-weight: 800; line-height: 1; }
+.text-color-icon::after { content: ''; position: absolute; right: -2px; bottom: -4px; left: -2px; height: 3px; background: #991b1b; border-radius: 2px; }
+.highlight-color-icon { padding: 2px 4px; background: #fef3c7; border-radius: 2px; }
+.color-palette { position: absolute; top: 100%; width: 268px; max-width: calc(100% - 16px); margin-top: 5px; padding: 12px; color: #334155; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 8px 24px #0f172a26; font-size: .85rem; }
+.color-presets { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin: 10px 0; }
+.color-swatch { height: 29px; border: 1px solid #0f172a33; border-radius: 5px; }
+.color-swatch:hover { border-color: #0f172a; }
+.color-palette :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.clear-color { width: 100%; margin-bottom: 8px; padding: 5px 8px; text-align: left; color: #334155; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; }
+.clear-color:hover { background: #e2e8f0; }
+.custom-color { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px; }
+.custom-color label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.custom-color input { width: 29px; height: 29px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; cursor: pointer; }
+.custom-color button { padding: 5px 9px; color: #1e40af; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 5px; }
 .separator { width: 1px; height: 24px; flex: 0 0 auto; margin: 0 5px; background: #cbd5e1; }
 .toolbar-note { margin-left: auto; padding: 0 4px 0 16px; color: #64748b; font-size: .75rem; white-space: nowrap; }
 .preview-hidden-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: #334155; font-size: .8rem; white-space: nowrap; cursor: pointer; }
