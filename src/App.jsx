@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createEmbeddedData, formatBytes } from './embeddedData'
 import { editSource, patchPreviewText, patchSourceText } from './sourceText'
-import { prepareColorRemoval } from './formatColors'
+import { bookmarkTextSelection, prepareColorEdit } from './formatColors'
 
 const SAMPLE_HTML = `<!doctype html>
 <html lang="ko">
@@ -31,7 +31,6 @@ const HIDDEN_SECTION_SELECTOR = ':is(section, article)[hidden]:not([hidden="unti
 const PREVIEW_EDITABLE_ATTR = 'data-html-previewer-editable'
 const PREVIEW_ORIGINAL_CONTENTEDITABLE_ATTR = 'data-html-previewer-original-contenteditable'
 const PREVIEW_HAD_CONTENTEDITABLE_ATTR = 'data-html-previewer-had-contenteditable'
-const COLOR_SELECTION_ATTR = 'data-html-previewer-color-selection'
 const PREVIEW_FALLBACK_CSS = `
   .reveal {
     opacity: 1 !important;
@@ -228,7 +227,6 @@ function App() {
     if (!documentNode?.documentElement) return sourceRef.current
     const documentClone = documentNode.documentElement.cloneNode(true)
     documentClone.querySelector(`#${PREVIEW_FALLBACK_STYLE_ID}`)?.remove()
-    documentClone.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`).forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
     restoreInteractiveContent(documentClone)
     const doctype = documentNode.doctype ? '<!doctype html>\n' : ''
     return assetsRef.current.fromPreview(`${doctype}${documentClone.outerHTML}`)
@@ -400,21 +398,26 @@ function App() {
     setPalette({ kind, left, trigger, focusOnOpen })
   }
 
-  const runCommand = (command, value = null, range = savedSelectionRef.current) => {
+  const runCommand = (command, value = null, range = savedSelectionRef.current, preserve = range) => {
     const documentNode = iframeRef.current?.contentDocument
     if (!documentNode) return
+    const historyCommand = command === 'undo' || command === 'redo'
+    const restoreSelection = historyCommand ? null : bookmarkTextSelection(preserve)
     iframeRef.current.contentWindow?.focus()
+    const selection = documentNode.getSelection()
     if (range?.startContainer.ownerDocument === documentNode &&
       range.startContainer.isConnected && range.endContainer.isConnected) {
-      const selection = documentNode.getSelection()
       selection.removeAllRanges()
       selection.addRange(range)
     }
     takePreviewChanges()
     documentNode.execCommand(command, false, value)
-    if (command === 'undo' || command === 'redo') {
-      documentNode.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`).forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
+    const restored = restoreSelection?.()
+    if (restored) {
+      selection.removeAllRanges()
+      selection.addRange(restored)
     }
+    savedSelectionRef.current = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null
     syncFromPreview()
   }
 
@@ -426,52 +429,14 @@ function App() {
       range.startContainer.ownerDocument !== documentNode ||
       !range.startContainer.isConnected || !range.endContainer.isConnected) return
 
-    if (color === null) {
-      const edit = prepareColorRemoval(range, palette.kind)
-      if (edit) runCommand('insertHTML', edit.html, edit.range)
-      else iframeRef.current.contentWindow?.focus()
-      return
-    }
-
-    if (palette.kind === 'highlight') {
+    if (color !== null && palette.kind === 'highlight') {
       const command = documentNode.queryCommandSupported?.('hiliteColor') ? 'hiliteColor' : 'backColor'
       runCommand(command, color, range)
       return
     }
-    applyTextColor(documentNode, range, color)
-  }
-
-  const applyTextColor = (documentNode, range, color) => {
-    // Color each selected text run directly: imported HTML can have its own
-    // important colors on headings, links, and nested emphasis elements.
-    const fragment = range.cloneContents()
-    const walker = documentNode.createTreeWalker(fragment, 4)
-    const textNodes = []
-    while (walker.nextNode()) textNodes.push(walker.currentNode)
-    textNodes.forEach((textNode) => {
-      const span = documentNode.createElement('span')
-      span.setAttribute(COLOR_SELECTION_ATTR, '')
-      span.style.setProperty('color', color, 'important')
-      span.style.setProperty('-webkit-text-fill-color', color, 'important')
-      textNode.replaceWith(span)
-      span.append(textNode)
-    })
-    const container = documentNode.createElement('div')
-    container.append(fragment)
-    // Use an editing command so the toolbar's undo/redo keeps working.
-    runCommand('insertHTML', container.innerHTML, range)
-    const coloredSpans = documentNode.querySelectorAll(`[${COLOR_SELECTION_ATTR}]`)
-    const selection = documentNode.getSelection()
-    if (coloredSpans.length && selection) {
-      const coloredRange = documentNode.createRange()
-      coloredRange.setStart(coloredSpans[0], 0)
-      coloredRange.setEnd(coloredSpans[coloredSpans.length - 1], coloredSpans[coloredSpans.length - 1].childNodes.length)
-      selection.removeAllRanges()
-      selection.addRange(coloredRange)
-    }
-    coloredSpans.forEach((span) => span.removeAttribute(COLOR_SELECTION_ATTR))
-    if (selection?.rangeCount) savedSelectionRef.current = selection.getRangeAt(0).cloneRange()
-    syncFromPreview()
+    const edit = prepareColorEdit(range, palette.kind, color)
+    if (edit) runCommand('insertHTML', edit.html, edit.range, range)
+    else iframeRef.current.contentWindow?.focus()
   }
 
   const copyHtml = async () => {

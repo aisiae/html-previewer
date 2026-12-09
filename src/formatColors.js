@@ -1,4 +1,4 @@
-const INLINE_FORMATTING = ':is(span, font, a, b, strong, i, em, u, s, del, ins, mark, small, big, sub, sup, code, kbd, samp, q, abbr, cite, label, time, var, bdi, bdo):is([style], font[color])'
+const INLINE_FORMATTING = ':is(span, font, a, b, strong, i, em, u, s, del, ins, mark, small, big, sub, sup, code, kbd, samp, q, abbr, cite, label, time, var, bdi, bdo)'
 
 const COLOR_PROPERTIES = {
   text: ['color', '-webkit-text-fill-color'],
@@ -17,14 +17,34 @@ function stripColor(element, properties, clearFontColor) {
   if (clearFontColor && element.matches('font[color]')) element.removeAttribute('color')
 }
 
-function findTextBoundary(element, offset) {
+function findTextBoundary(element, offset, atEnd = true) {
   const walker = element.ownerDocument.createTreeWalker(element, 4)
   while (walker.nextNode()) {
     const text = walker.currentNode
-    if (offset <= text.length) return [text, offset]
+    if (offset < text.length || (atEnd && offset === text.length)) return [text, offset]
     offset -= text.length
   }
   return [element, element.childNodes.length]
+}
+
+export function bookmarkTextSelection(range) {
+  const documentNode = range?.startContainer.ownerDocument
+  const body = documentNode?.body
+  if (!body || !body.contains(range.commonAncestorContainer) || range.collapsed) return null
+  const normalize = (text) => text.replaceAll('\u00a0', ' ')
+  const selected = normalize(range.toString())
+  if (!selected) return null
+  const prefix = documentNode.createRange()
+  prefix.selectNodeContents(body)
+  prefix.setEnd(range.startContainer, range.startOffset)
+  const start = prefix.toString().length
+  return () => {
+    if (documentNode.body !== body) return null
+    const restored = documentNode.createRange()
+    restored.setStart(...findTextBoundary(body, start, false))
+    restored.setEnd(...findTextBoundary(body, start + selected.length))
+    return normalize(restored.toString()) === selected ? restored : null
+  }
 }
 
 function clonePart(element, start, end, length) {
@@ -36,18 +56,19 @@ function clonePart(element, start, end, length) {
   return part
 }
 
-export function prepareColorRemoval(selection, kind) {
+export function prepareColorEdit(selection, kind, color) {
   const documentNode = selection.startContainer.ownerDocument
   const properties = COLOR_PROPERTIES[kind]
   const clearFontColor = kind === 'text'
   const range = selection.cloneRange()
 
-  // Include colored wrappers at either edge so a partial selection can split them.
+  // Carry existing inline markup through the replacement, including bold and
+  // the other color channel when the browser rewrites the selection.
   for (const atStart of [true, false]) {
     const boundary = atStart ? selection.startContainer : selection.endContainer
     const first = boundary.nodeType === 1 ? boundary : boundary.parentElement
     for (let element = first; element && element !== documentNode.body; element = element.parentElement) {
-      if (!hasColor(element, properties, clearFontColor)) continue
+      if (color === null ? !hasColor(element, properties, clearFontColor) : !element.matches(INLINE_FORMATTING)) continue
       if (atStart) range.setStartBefore(element)
       else range.setEndAfter(element)
     }
@@ -88,6 +109,28 @@ export function prepareColorRemoval(selection, kind) {
     // A split wrapper retains one copy of its original anchor ID.
     parts.slice(1).forEach((part) => part.removeAttribute('id'))
     element.replaceWith(...parts)
+  }
+
+  if (color !== null) {
+    const walker = documentNode.createTreeWalker(fragment, 4)
+    const slices = []
+    let offset = 0
+    while (walker.nextNode()) {
+      const node = walker.currentNode
+      const from = Math.max(0, start - offset)
+      const to = Math.min(node.length, end - offset)
+      if (from < to) slices.push({ node, from, to })
+      offset += node.length
+    }
+    for (const { node, from, to } of slices) {
+      if (to < node.length) node.splitText(to)
+      const selected = from > 0 ? node.splitText(from) : node
+      const span = documentNode.createElement('span')
+      properties.forEach((property) => span.style.setProperty(property, color, 'important'))
+      selected.replaceWith(span)
+      span.append(selected)
+    }
+    changed ||= slices.length > 0
   }
 
   if (!changed) return null
